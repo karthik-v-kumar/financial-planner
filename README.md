@@ -27,6 +27,8 @@ everywhere it matters. A year picker in the masthead governs all of them but
 net worth: everything that resets in January — pay, the budget, the tax
 picture, card credits used — is kept per calendar year, a new year opens from
 the last one's shape on January 1, and a closed year stays as its record.
+Next year is listed too, before it opens, so its tax rates and thresholds and
+its limits can go in as they are published; January 1 opens it with them.
 Years before the plan began hold just the headline figures of the return as
 filed, with state tax as the total across every state filed in. Each screen
 shows the figures; how one is worked out sits behind an info button beside

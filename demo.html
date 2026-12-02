@@ -2257,7 +2257,7 @@
     </h1>
     <!-- The year every tab but net worth is showing. On a phone the masthead
          has no room for it and a twin sits at the end of the tab row. -->
-    <label class="yearpick yp-desk" title="Everything that resets in January is kept per year. Net worth is one record across all of them.">
+    <label class="yearpick yp-desk" title="Everything that resets in January is kept per year. Net worth is one record across all of them. Next year is listed too, so its tax figures can go in before it opens.">
       <span class="yp-lab">Year</span>
       <select class="yearsel" aria-label="Plan year"></select>
     </label>
@@ -2341,7 +2341,7 @@
 const DEFAULTS = {
   "dataVersion": 55,
   "cardsRev": 2,
-  "updated": "2026-11-27",
+  "updated": "2026-12-02",
   "irsLimit": 24500,
   "iraTotal": 15000,
   "miscPct": 0.15,
@@ -2416,7 +2416,7 @@ const DEFAULTS = {
       "ytdSdi": 1803,
       "checksLeft": 2,
       "stubPayDate": "2026-11-27",
-      "stubUpdated": "2026-11-27"
+      "stubUpdated": "2026-11-28"
     }
   ],
   "fixed": [
@@ -3055,7 +3055,7 @@ const DEFAULTS = {
         561600
       ],
       [
-        "2026-11-27",
+        "2026-12-02",
         630000
       ]
     ]
@@ -3234,6 +3234,14 @@ const thisYear = () => new Date().getFullYear();
 const isFull = y => !!(S.years[y] && S.years[y].people);
 const yearList = s => Object.keys((s || S).years).map(Number).sort((a,b) => a-b);
 const fullYears = s => yearList(s).filter(y => (s || S).years[y].people);
+/* Next year can be set up before it opens. The IRS publishes its brackets
+   and limits in the fall, so from now until January 1 its tax rates and
+   thresholds and the year's limits can go in as they come out. Nothing else
+   about it opens early. Its record holds only what has been entered for it,
+   and January 1 keeps those when it opens the year from this one. */
+const aheadYear = () => thisYear() + 1;
+// A year that is neither open nor a filed return from before the plan began
+const notOpen = y => !isFull(y) && !(S.years[y] && S.years[y].filed);
 
 // Missing fields filled per year, as merge() does for the plan as a whole
 function fillYear(yd, y){
@@ -3261,7 +3269,8 @@ const IRS_401K_LIMIT = {2026: 24500, 2027: 25500};
 
 // A new year starts from the last one's shape — same people, same budget,
 // same accounts — with everything that is a running total set back to zero.
-function rollForward(prev, y){
+// `pre` is what was entered for it ahead of January 1, if anything.
+function rollForward(prev, y, pre){
   const yd = structuredClone(prev);
   delete yd.filed;
   // Pay opens the year at the last rate paid in the old one.
@@ -3286,7 +3295,31 @@ function rollForward(prev, y){
   T.params.carried = y - 1;
   yd.cardUse = {};
   yd.cardOffers = Object.fromEntries(Object.keys(yd.cardOffers || {}).map(k => [k, []]));
+  // What was entered for the year before it opened is kept: its rates and
+  // thresholds once one of them was edited, and each limit that was typed.
+  // Anything not entered ahead comes from the year just ended, as above.
+  if(pre && !pre.people){
+    const P = pre.tax && pre.tax.params;
+    if(P && P.carried === undefined) T.params = structuredClone(P);
+    if(pre.irsLimit !== undefined){ yd.irsLimit = pre.irsLimit; delete yd.irsLimitCarried; }
+    if(pre.iraTotal !== undefined) yd.iraTotal = pre.iraTotal;
+    if(pre.miscPct !== undefined) yd.miscPct = pre.miscPct;
+  }
   return fillYear(yd, y);
+}
+
+// The rates and thresholds next year starts from: the latest open year's,
+// flagged as carried over until one of them is edited
+function carriedParams(y){
+  const last = fullYears().at(-1);
+  return {...structuredClone(S.years[last].tax.params), year: y, carried: last};
+}
+// The first figure entered for next year opens its record. A rate, bracket
+// or band brings this year's rates in with it, flagged as carried; the edit
+// being made then clears the flag, as one does after January 1.
+function openAhead(rates){
+  const yd = S.years[YEAR] || (S.years[YEAR] = {});
+  if(rates && !(yd.tax && yd.tax.params)) yd.tax = {params: carriedParams(YEAR)};
 }
 
 // Run fn against another year's figures, then put the view back
@@ -3321,7 +3354,7 @@ function splitYears(out, saved){
 
   // The old hand-typed gains table becomes the filed summary for the years
   // before this tool, which is the only place those figures now live.
-  const g = out.nw.gains || (yearList(out).every(y => Y[y].people) ? LEGACY_GAINS : null);
+  const g = out.nw.gains || (yearList(out).every(y => !Y[y].filed) ? LEGACY_GAINS : null);
   delete out.nw.gains;
   const first = fullYears(out)[0];
   if(g) g.years.forEach((yr, c) => {
@@ -3345,11 +3378,20 @@ function splitYears(out, saved){
   const last = fullYears(out).at(-1);
   if(thisYear() > last){
     const s0 = S; S = out;
-    try{ for(let y = last + 1; y <= thisYear(); y++) Y[y] = rollForward(Y[y-1], y); }
+    try{ for(let y = last + 1; y <= thisYear(); y++) Y[y] = rollForward(Y[y-1], y, Y[y]); }
     finally{ S = s0; }
     ROLLED = thisYear();
   }
-  if(!YEAR || !Y[YEAR]) YEAR = Y[thisYear()] ? thisYear() : fullYears(out).at(-1);
+  // Next year's record, if anything has been entered for it, gets any rate a
+  // newer version has added, as an open year's does in fillYear()
+  for(const y of yearList(out)){
+    const P = !Y[y].people && !Y[y].filed && Y[y].tax && Y[y].tax.params;
+    if(P){ deepFill(P, DEFAULTS.tax.params); P.year = y; }
+  }
+  // The year on screen stays put through a reload from the shared copy —
+  // next year's too, which has no record until something is entered for it
+  const listed = y => (Y[y] && (Y[y].people || Y[y].filed)) || y === aheadYear();
+  if(!YEAR || !listed(YEAR)) YEAR = Y[thisYear()] ? thisYear() : fullYears(out).at(-1);
   return out;
 }
 /* What a failed local save actually means depends on whether the shared plan
@@ -3822,25 +3864,25 @@ function adjustPayday(iso){
   while(isHoliday(d)){ d = addDays(d, -1); const w2 = dowOf(d); if(w2 === 0) d = addDays(d, -2); else if(w2 === 6) d = addDays(d, -1); }
   return d;
 }
-// Every payday a rule produces inside one calendar year, in order.
+// Every payday a rule pays inside one calendar year, in order. Each day the
+// rule names is moved off a weekend or holiday first (adjustPayday), and
+// then counts in the year it is paid: one due early in January can be paid
+// the December before, so the days named run on into the next January, and
+// a January day of this year paid in the last one is left to that year.
 function rulePaydays(rule, y){
   if(!rule) return null;
+  const due = [];
   if(rule.kind === "monthly"){
-    const out = [];
-    for(let m = 1; m <= 12; m++) for(const d of rule.days)
-      out.push(adjustPayday(`${y}-${String(m).padStart(2,"0")}-${String(d).padStart(2,"0")}`));
-    return out.sort();
-  }
-  if(rule.kind === "biweekly" && isIso(rule.anchor)){
-    const out = [];
+    for(let m = 1; m <= 13; m++) for(const d of rule.days)
+      due.push(`${m === 13 ? y + 1 : y}-${String(m === 13 ? 1 : m).padStart(2,"0")}-${String(d).padStart(2,"0")}`);
+  } else if(rule.kind === "biweekly" && isIso(rule.anchor)){
     let t = dayNo(rule.anchor);
     const yStart = dayNo(`${y}-01-01`), yEnd = dayNo(`${y+1}-01-01`);
     while(t < yStart) t += 14;
     while(t - 14 >= yStart) t -= 14;
-    for(; t < yEnd; t += 14) out.push(isoOf(t));
-    return out;
-  }
-  return null;
+    for(; t < yEnd + 14; t += 14) due.push(isoOf(t));
+  } else return null;
+  return due.map(adjustPayday).filter(d => +d.slice(0,4) === y).sort();
 }
 // Paid-through count and year total from the real schedule, in the shape
 // paySchedule returns; null when the person has no rule.
@@ -4169,9 +4211,12 @@ function person(p){
   const grossModelled = grossBetween(0, total) + p.bonus;
   const annualGross   = ytdGrossNow > 0 ? ytdGrossNow + grossToCome : grossModelled;
   const grossDrift    = ytdGrossNow > 0 ? annualGross - grossModelled : 0;
-  const annualOtherPre  = p.otherPre  * p.paychecks;
-  const annualOtherPost = p.otherPost * p.paychecks;
-  const annualPostAmt   = N.postAmt   * p.paychecks;
+  // The deductions taken from every paycheck, over the paychecks this year
+  // actually has: a year with an extra payday on the schedule takes them once
+  // more, as it pays once more.
+  const annualOtherPre  = p.otherPre  * total;
+  const annualOtherPost = p.otherPost * total;
+  const annualPostAmt   = N.postAmt   * total;
   // Everything payroll paid, less everything payroll took. Bonus included on
   // both sides, which the old figure did not manage: it counted 401k from the
   // bonus as saved while leaving the bonus itself out of income.
@@ -4226,7 +4271,7 @@ function model(){
   const savingsTotal = sum(S.savings, mo);
   const free       = netTotal - fixedTotal - investTotal - savingsTotal;
   const pre401kYr  = sum(P, p=>p.total401k);
-  const post401kYr = sum(P, p=>p.postAmt * p.paychecks);
+  const post401kYr = sum(P, p=>p.annualPostAmt);
   const brokerageYr= investTotal * 12;
   const savedYr    = pre401kYr + post401kYr + S.iraTotal + brokerageYr;
   const netYr      = sum(P, p=>p.annualNet);
@@ -6502,18 +6547,6 @@ function taxview(){
     `<tr><td class="lab">${label}${note?`<span class="note">${note}</span>`:""}</td><td style="text-align:right">${n(f,T[f])}</td></tr>`;
   const row = (label, cells, cls="", note="") =>
     `<tr class="${cls}"><td class="lab">${label}${note?`<span class="note">${note}</span>`:""}</td>${cells.map(c=>`<td class="calc">${c}</td>`).join("")}</tr>`;
-  // parameter inputs: np = scalar, nb = bracket cell, nl = ltcg band cell
-  const np = (path,v,kind) => kind==="plain"
-    ? `<input class="cell" type="text" inputmode="numeric" data-num="1" data-raw="1" value="${v}" data-param="${path}">`
-    : kind==="pct"
-    ? `<span class="pctwrap"><input class="cell pct" type="text" inputmode="decimal" data-num="1" data-pct="1" value="${+(v*100).toFixed(4)}" data-param="${path}"><span class="suffix">%</span></span>`
-    : `<input class="cell" type="text" inputmode="decimal" data-num="1" value="${nf(v)}" data-param="${path}">`;
-  const nb = (which,i,col,v,isPct) => isPct
-    ? `<span class="pctwrap"><input class="cell pct" type="text" inputmode="decimal" data-num="1" data-pct="1" value="${+(v*100).toFixed(3)}" data-brk="${which}" data-i="${i}" data-col="${col}"><span class="suffix">%</span></span>`
-    : `<input class="cell" type="text" inputmode="decimal" data-num="1" value="${nf(v)}" data-brk="${which}" data-i="${i}" data-col="${col}">`;
-  const nl = (i,col,v,isPct) => isPct
-    ? `<span class="pctwrap"><input class="cell pct" type="text" inputmode="decimal" data-num="1" data-pct="1" value="${+(v*100).toFixed(3)}" data-ltcg="${i}" data-col="${col}"><span class="suffix">%</span></span>`
-    : `<input class="cell" type="text" inputmode="decimal" data-num="1" value="${nf(v)}" data-ltcg="${i}" data-col="${col}">`;
   // Every figure here is the income plan's. Nothing on this tab is typed twice.
   // The bonus row is on every person's card, in one of three states, so the
   // two cards line up and nobody's row goes missing once the bonus lands.
@@ -6534,7 +6567,7 @@ function taxview(){
       <colgroup><col style="width:46%"><col style="width:27%"><col style="width:27%"></colgroup>
       <thead><tr><th></th><th>Federal</th><th>California</th></tr></thead>
       <tbody>
-        ${row("Paychecks received",[`${k.checksPaid} of ${k.paychecks}`,""],"sub",
+        ${row("Paychecks received",[`${k.checksPaid} of ${k.stub.total}`,""],"sub",
           k.stub.payDate ? `Through the stub paid ${fmtDay(k.stub.payDate)}` : k.stubUpdated ? `Through the stub entered ${fmtDay(k.stubUpdated)}` : "")}
         ${row("Withheld per check",[usd2(k.fedPer), usd2(k.caPer)],"","Income tax only. Leaves out " + usd2(k.ficaPer) + " of Social Security and Medicare and " + usd2(k.sdiPer) + " of CA SDI.")}
         ${row("Withheld so far",[usd(k.wh.fed.ytd), usd(k.wh.ca.ytd)],"","Paystub year-to-date")}
@@ -6572,7 +6605,7 @@ function taxview(){
   const brkCur = TPF().ord.filter(b => b[0] <= t.ordTaxable).pop() || TPF().ord[0];
   const brkInto = t.nextBracketAt !== null && t.nextBracketAt > brkCur[0]
     ? Math.max(0, (t.ordTaxable - brkCur[0]) / (t.nextBracketAt - brkCur[0])) : 1;
-  if(TAX_SUB === "setup") return taxSetup(t, T, {n, np, nb, nl, row, carried});
+  if(TAX_SUB === "setup") return taxSetup(t, T, {n, row, carried});
 
   return `
   <div class="pagehead"><h2 class="section">Tax planning</h2>
@@ -7022,7 +7055,7 @@ function taxview(){
 /* Tax setup: what is set once a year rather than tracked through it. The
    deductions claimed, last year's tax for safe harbor, and the statutory
    rates. This year reads all of it and shows where each figure came from. */
-function taxSetup(t, T, {n, np, nb, nl, row, carried}){
+function taxSetup(t, T, {n, row, carried}){
   return `
   <div class="pagehead"><h2 class="section">Tax setup</h2>
   <p class="section-note">Set once a year: fixed deductions, last year's tax and the tax rates. Everything here feeds This year.</p></div>
@@ -7060,7 +7093,27 @@ function taxSetup(t, T, {n, np, nb, nl, row, carried}){
     </div>
   </div>
 
-  <div class="card" id="taxParams" style="margin-top:14px">
+  ${ratesCard(TP())}
+  `;
+}
+
+// Parameter inputs: np = scalar, nb = bracket cell, nl = ltcg band cell
+const np = (path,v,kind) => kind==="plain"
+  ? `<input class="cell" type="text" inputmode="numeric" data-num="1" data-raw="1" value="${v}" data-param="${path}">`
+  : kind==="pct"
+  ? `<span class="pctwrap"><input class="cell pct" type="text" inputmode="decimal" data-num="1" data-pct="1" value="${+(v*100).toFixed(4)}" data-param="${path}"><span class="suffix">%</span></span>`
+  : `<input class="cell" type="text" inputmode="decimal" data-num="1" value="${nf(v)}" data-param="${path}">`;
+const nb = (which,i,col,v,isPct) => isPct
+  ? `<span class="pctwrap"><input class="cell pct" type="text" inputmode="decimal" data-num="1" data-pct="1" value="${+(v*100).toFixed(3)}" data-brk="${which}" data-i="${i}" data-col="${col}"><span class="suffix">%</span></span>`
+  : `<input class="cell" type="text" inputmode="decimal" data-num="1" value="${nf(v)}" data-brk="${which}" data-i="${i}" data-col="${col}">`;
+const nl = (i,col,v,isPct) => isPct
+  ? `<span class="pctwrap"><input class="cell pct" type="text" inputmode="decimal" data-num="1" data-pct="1" value="${+(v*100).toFixed(3)}" data-ltcg="${i}" data-col="${col}"><span class="suffix">%</span></span>`
+  : `<input class="cell" type="text" inputmode="decimal" data-num="1" value="${nf(v)}" data-ltcg="${i}" data-col="${col}">`;
+
+// The statutory rates and thresholds, for an open year or for next year set
+// up ahead of it: P is that year's tax parameters
+function ratesCard(P){
+  return `<div class="card" id="taxParams" style="margin-top:14px">
     <h3>Tax rates and thresholds <span class="caprule">The statutory figures behind every calculation</span></h3>
     <div class="calcflow">
       <div class="cf-line"><span><span class="yearly">yearly</span> marks the figures that change every January — brackets, standard deductions, and the three thresholds below. Everything else is set by statute and only changes if the law does.</span></div>
@@ -7074,7 +7127,7 @@ function taxSetup(t, T, {n, np, nb, nl, row, carried}){
         <table class="calctbl">
           <thead><tr><th>Income over</th><th>Rate</th><th></th></tr></thead>
           <tbody>
-            ${TPF().ord.map((b,i)=>`<tr>
+            ${P.fed.ord.map((b,i)=>`<tr>
               <td>${nb("fed",i,0,b[0])}</td>
               <td>${nb("fed",i,1,b[1],true)}</td>
               <td style="width:22px">${i>0?`<button class="rowdel" data-delbrk="fed" data-i="${i}" title="Remove">×</button>`:""}</td></tr>`).join("")}
@@ -7087,7 +7140,7 @@ function taxSetup(t, T, {n, np, nb, nl, row, carried}){
         <table class="calctbl">
           <thead><tr><th>Income over</th><th>Rate</th><th></th></tr></thead>
           <tbody>
-            ${TPC().ord.map((b,i)=>`<tr>
+            ${P.ca.ord.map((b,i)=>`<tr>
               <td>${nb("ca",i,0,b[0])}</td>
               <td>${nb("ca",i,1,b[1],true)}</td>
               <td style="width:22px">${i>0?`<button class="rowdel" data-delbrk="ca" data-i="${i}" title="Remove">×</button>`:""}</td></tr>`).join("")}
@@ -7100,30 +7153,30 @@ function taxSetup(t, T, {n, np, nb, nl, row, carried}){
     <div class="inputwrap" style="margin-top:18px">
       <section class="ig one">
         <div class="ig-head"><span class="eyebrow">Deductions and SALT</span><span class="eyebrow">Federal</span></div>
-        <div class="ig-row"><span class="ig-lab">Standard deduction <span class="yearly">yearly</span></span>${np("fed.std",TPF().std)}</div>
-        <div class="ig-row"><span class="ig-lab">SALT cap <span class="yearly">yearly</span><em>${YEAR <= 2029 ? "Rises 1% a year through 2029" : "The 2025–2029 increases have ended. Enter the current IRS figure."}</em></span>${np("fed.saltCap",TPF().saltCap)}</div>
-        <div class="ig-row"><span class="ig-lab">SALT phase-out starts <span class="yearly">yearly</span></span>${np("fed.saltThresh",TPF().saltThresh)}</div>
-        <div class="ig-row"><span class="ig-lab">Phase-out rate</span>${np("fed.saltRate",TPF().saltRate,"pct")}</div>
-        <div class="ig-row"><span class="ig-lab">SALT floor</span>${np("fed.saltFloor",TPF().saltFloor)}</div>
-        <div class="ig-row"><span class="ig-lab">Charitable floor<em>share of AGI</em></span>${np("fed.charFloor",TPF().charFloor,"pct")}</div>
+        <div class="ig-row"><span class="ig-lab">Standard deduction <span class="yearly">yearly</span></span>${np("fed.std",P.fed.std)}</div>
+        <div class="ig-row"><span class="ig-lab">SALT cap <span class="yearly">yearly</span><em>${YEAR <= 2029 ? "Rises 1% a year through 2029" : "The 2025–2029 increases have ended. Enter the current IRS figure."}</em></span>${np("fed.saltCap",P.fed.saltCap)}</div>
+        <div class="ig-row"><span class="ig-lab">SALT phase-out starts <span class="yearly">yearly</span></span>${np("fed.saltThresh",P.fed.saltThresh)}</div>
+        <div class="ig-row"><span class="ig-lab">Phase-out rate</span>${np("fed.saltRate",P.fed.saltRate,"pct")}</div>
+        <div class="ig-row"><span class="ig-lab">SALT floor</span>${np("fed.saltFloor",P.fed.saltFloor)}</div>
+        <div class="ig-row"><span class="ig-lab">Charitable floor<em>share of AGI</em></span>${np("fed.charFloor",P.fed.charFloor,"pct")}</div>
       </section>
 
       <section class="ig one">
         <div class="ig-head"><span class="eyebrow">Surtaxes</span><span class="eyebrow">Federal</span></div>
-        <div class="ig-row"><span class="ig-lab">NIIT rate</span>${np("fed.niitRate",TPF().niitRate,"pct")}</div>
-        <div class="ig-row"><span class="ig-lab">NIIT threshold<em>Fixed by statute, not indexed.</em></span>${np("fed.niitThresh",TPF().niitThresh)}</div>
-        <div class="ig-row"><span class="ig-lab">Additional Medicare rate</span>${np("fed.addMedRate",TPF().addMedRate,"pct")}</div>
-        <div class="ig-row"><span class="ig-lab">Additional Medicare threshold<em>Fixed by statute, not indexed.</em></span>${np("fed.addMedThresh",TPF().addMedThresh)}</div>
+        <div class="ig-row"><span class="ig-lab">NIIT rate</span>${np("fed.niitRate",P.fed.niitRate,"pct")}</div>
+        <div class="ig-row"><span class="ig-lab">NIIT threshold<em>Fixed by statute, not indexed.</em></span>${np("fed.niitThresh",P.fed.niitThresh)}</div>
+        <div class="ig-row"><span class="ig-lab">Additional Medicare rate</span>${np("fed.addMedRate",P.fed.addMedRate,"pct")}</div>
+        <div class="ig-row"><span class="ig-lab">Additional Medicare threshold<em>Fixed by statute, not indexed.</em></span>${np("fed.addMedThresh",P.fed.addMedThresh)}</div>
       </section>
 
       <section class="ig one">
         <div class="ig-head"><span class="eyebrow">California</span><span class="eyebrow">State</span></div>
-        <div class="ig-row"><span class="ig-lab">Standard deduction <span class="yearly">yearly</span></span>${np("ca.std",TPC().std)}</div>
-        <div class="ig-row"><span class="ig-lab">Mental health surtax rate</span>${np("ca.mhstRate",TPC().mhstRate,"pct")}</div>
-        <div class="ig-row"><span class="ig-lab">Surtax threshold</span>${np("ca.mhstThresh",TPC().mhstThresh)}</div>
-        <div class="ig-row"><span class="ig-lab">Itemized phase-out starts <span class="yearly">yearly</span><em>FTB publishes this late in the year</em></span>${np("ca.itemThresh",TPC().itemThresh)}</div>
-        <div class="ig-row"><span class="ig-lab">Phase-out rate</span>${np("ca.itemRate",TPC().itemRate,"pct")}</div>
-        <div class="ig-row"><span class="ig-lab">Reduction capped at<em>Share of itemized deductions</em></span>${np("ca.itemCapPct",TPC().itemCapPct,"pct")}</div>
+        <div class="ig-row"><span class="ig-lab">Standard deduction <span class="yearly">yearly</span></span>${np("ca.std",P.ca.std)}</div>
+        <div class="ig-row"><span class="ig-lab">Mental health surtax rate</span>${np("ca.mhstRate",P.ca.mhstRate,"pct")}</div>
+        <div class="ig-row"><span class="ig-lab">Surtax threshold</span>${np("ca.mhstThresh",P.ca.mhstThresh)}</div>
+        <div class="ig-row"><span class="ig-lab">Itemized phase-out starts <span class="yearly">yearly</span><em>FTB publishes this late in the year</em></span>${np("ca.itemThresh",P.ca.itemThresh)}</div>
+        <div class="ig-row"><span class="ig-lab">Phase-out rate</span>${np("ca.itemRate",P.ca.itemRate,"pct")}</div>
+        <div class="ig-row"><span class="ig-lab">Reduction capped at<em>Share of itemized deductions</em></span>${np("ca.itemCapPct",P.ca.itemCapPct,"pct")}</div>
       </section>
     </div>
 
@@ -7132,14 +7185,13 @@ function taxSetup(t, T, {n, np, nb, nl, row, carried}){
     <table class="calctbl" style="max-width:560px">
       <thead><tr><th>Taxable income from</th><th>up to</th><th>Rate</th></tr></thead>
       <tbody>
-        ${TPF().ltcg.map((b,i)=>`<tr>
+        ${P.fed.ltcg.map((b,i)=>`<tr>
           <td>${nl(i,0,b[0])}</td>
           <td>${b[1]===null?`<span class="calc" style="color:var(--muted)">no limit</span>`:nl(i,1,b[1])}</td>
           <td>${nl(i,2,b[2],true)}</td></tr>`).join("")}
       </tbody>
     </table>
-  </div>
-  `;
+  </div>`;
 }
 
 function cardsview(){
@@ -7288,17 +7340,21 @@ function cardsview(){
    YEAR PICKER AND THE YEARS BEFORE THIS TOOL
    ============================================================ */
 function paintYear(){
-  const want = yearList().reverse()
-    .map(y => `<option value="${y}">${y}</option>`).join("");
+  // Every year on record, and next year, which can be set up before it opens
+  const ys = [...new Set([...yearList().filter(y => !notOpen(y)), aheadYear()])].sort((a,b) => b-a);
+  const want = ys.map(y => `<option value="${y}">FY${y}</option>`).join("");
   document.querySelectorAll(".yearsel").forEach(sel => {
     if(sel.dataset.opts !== want){ sel.innerHTML = want; sel.dataset.opts = want; }
     sel.value = YEAR;
   });
   // Net worth is one record across every year, so it carries no year note
   const note = document.getElementById("yearNote");
+  const ahead = notOpen(YEAR) && current !== "networth";
   const past = YEAR < thisYear() && current !== "networth";
-  note.hidden = !past;
-  if(past) note.innerHTML = isFull(YEAR)
+  note.hidden = !(past || ahead);
+  if(ahead){ const now = fullYears().at(-1);
+    note.innerHTML = `<span><b>Viewing ${YEAR}.</b> It opens on January 1. Until then only its tax setup can be entered.</span> <button type="button" data-year="${now}">Back to ${now}</button>`; }
+  else if(past) note.innerHTML = isFull(YEAR)
     ? `<span><b>Viewing ${YEAR}.</b> That year has closed — what is shown is its record, and edits change it.</span> <button type="button" data-year="${thisYear()}">Back to ${thisYear()}</button>`
     : `<span><b>Viewing ${YEAR}.</b> Only the filed return is kept for years before ${fullYears()[0]}.</span> <button type="button" data-year="${thisYear()}">Back to ${thisYear()}</button>`;
 }
@@ -7314,6 +7370,67 @@ function pastView(){
     return that was filed, entered on the tax tab. Its figures appear beside the other years under History there.</p>
     <button type="button" class="panelbtn" data-goto="tax">Open the ${YEAR} return</button>
   </div>`;
+}
+
+// Next year, before it opens. Its tax setup can be entered; the rest of it
+// starts on January 1 from this year's shape, as every new year does.
+function aheadView(){
+  const name = {dash:"Dashboard", income:"Income plan", spend:"Spending plan", cards:"Card benefits", tax:"Tax planning"}[current];
+  return `
+  <div class="pagehead"><h2 class="section">${name}</h2>
+  <p class="section-note">${YEAR}</p></div>
+  <div class="card pastcard">
+    <h3>${YEAR} opens on January 1</h3>
+    <p>Pay and paystubs, the budget, card credits and the tax projection open then, from ${fullYears().at(-1)}'s shape,
+    as every new year does. Until then, ${YEAR}'s tax rates and thresholds and its limits can be entered under Tax → Setup
+    as they are published. They are kept when the year opens.</p>
+    <button type="button" class="panelbtn" data-goto="tax" data-sub="setup">Enter ${YEAR}'s tax figures</button>
+  </div>`;
+}
+
+/* Tax setup for next year, before it opens: its rates and thresholds, and the
+   year's limits, which the IRS publishes in the fall. Until one is entered,
+   each shows what the year would open with: this year's rates, flagged as
+   carried over, and the limit it already knows or would carry. Fixed
+   deductions and last year's tax open with the year, once this one's tax is
+   known. */
+function setupAhead(){
+  const y = YEAR, from = fullYears().at(-1), was = S.years[from], yd = S.years[y] || {};
+  const P = yd.tax && yd.tax.params ? yd.tax.params : carriedParams(y);
+  const set = k => yd[k] !== undefined;
+  const lim = set("irsLimit") ? yd.irsLimit : IRS_401K_LIMIT[y] || was.irsLimit;
+  const limNote = !set("irsLimit") && !IRS_401K_LIMIT[y]
+    ? `<strong style="color:var(--amber)">Carried from ${from} — enter ${y}'s IRS figure</strong>` : `Employee contributions, ${y}`;
+  const ira = set("iraTotal") ? yd.iraTotal : was.iraTotal;
+  const buf = set("miscPct") ? yd.miscPct : was.miscPct;
+  const kept = k => set(k) ? `Entered for ${y}` : `As in ${from} until changed`;
+  const carried = P.carried ? `<div class="callout warn" style="margin:0 0 16px">
+    <strong>These are ${P.carried}'s tax brackets and limits, carried over.</strong> As ${y}'s are published, update the ones marked yearly
+    under <a href="#" data-goto="tax" data-focus="taxParams">Tax rates and thresholds</a>, and the limits below. This note clears on the first edit there.</div>` : "";
+  return `
+  <div class="pagehead"><h2 class="section">Tax setup</h2>
+  <p class="section-note">For ${y}, ahead of January 1. Enter its figures as they are published; they are kept when the year opens.</p></div>
+  ${carried}
+
+  <div class="grid2">
+    <div class="card" id="taxLimitsAhead">
+      <h3>Limits <span class="caprule">For ${y}</span></h3>
+      <section class="ig one">
+        <div class="ig-row"><span class="ig-lab">IRS 401k deferral limit<em>${limNote}</em></span><input class="cell" type="text" inputmode="decimal" data-num="1" value="${nf(lim)}" data-g="irsLimit"></div>
+        <div class="ig-row"><span class="ig-lab">Backdoor Roth IRA<em>Both of you, for the year. ${kept("iraTotal")}</em></span><input class="cell" type="text" inputmode="decimal" data-num="1" value="${nf(ira)}" data-g="iraTotal"></div>
+        <div class="ig-row"><span class="ig-lab">Buffer for things you forgot<em>Added to fixed costs on the spending plan. ${kept("miscPct")}</em></span><span class="pctwrap"><input class="cell pct" type="text" inputmode="decimal" data-num="1" data-pct="1" value="${+(buf*100).toFixed(1)}" data-g="miscPct"><span class="suffix">%</span></span></div>
+      </section>
+    </div>
+
+    <div class="card pastcard">
+      <h3>The rest of setup <span class="caprule">From January 1</span></h3>
+      <p>Fixed deductions carry over from ${from} when ${y} opens. Last year's tax, the base for safe harbor, is ${from}'s,
+      and is only known once that year has closed. Both are on this tab from then.</p>
+    </div>
+  </div>
+
+  ${ratesCard(P)}
+  `;
 }
 
 function filedView(){
@@ -7351,7 +7468,8 @@ function filedView(){
 // One row per year for the net worth tab. A year with the full plan is read
 // off the tax calculation; an earlier one off the return as filed.
 function yearSummary(){
-  return yearList().map(y => {
+  // Next year, set up ahead, has no figures to show until it opens
+  return yearList().filter(y => !notOpen(y)).map(y => {
     const r = withYear(y, () => taxRun(0));
     if(r) return {y, kind: y === thisYear() ? "projected" : y > thisYear() ? "planned" : "tracked",
       income:r.agi, st:r.stRaw, lt:r.ltRaw, deductions:r.fedDeduction, fedTax:r.fedTax, stateTax:r.caTax};
@@ -7502,6 +7620,7 @@ function taxTab(){
     `<button type="button" role="tab" aria-selected="${TAX_SUB === k}" data-taxsub="${k}">${l}</button>`).join("")}</div></div>`;
   const body = TAX_SUB === "history" ? taxHistory()
     : isFull(YEAR) ? taxview()
+    : notOpen(YEAR) ? (TAX_SUB === "setup" ? setupAhead() : aheadView())
     : TAX_SUB === "setup" ? setupPast() : filedView();
   return nav + body;
 }
@@ -7609,8 +7728,10 @@ function render(){
   }
   // Years before this tool have a filed return and nothing else. The tax tab
   // is where that is entered; the tabs built on a full plan say so and point there.
+  // Next year, until it opens, has only its tax setup.
   document.getElementById("view-"+current).innerHTML =
-    current === "networth" || current === "tax" || isFull(YEAR) ? views[current]() : pastView();
+    current === "networth" || current === "tax" || isFull(YEAR) ? views[current]()
+    : notOpen(YEAR) ? aheadView() : pastView();
   paintYear();
   const d = new Date(S.updated+"T00:00:00");
   document.getElementById("stamp").textContent =
@@ -7683,6 +7804,9 @@ const parseNum = s => {
 document.addEventListener("input", e=>{
   const el = e.target;
   if(!el.matches(".cell")) return;
+  // Next year's first figure opens its record (see openAhead)
+  if(notOpen(YEAR) && (el.dataset.g || el.dataset.param || el.dataset.brk || el.dataset.ltcg))
+    openAhead(!el.dataset.g);
 
   const num  = el.dataset.num === "1";
   const isPct = el.dataset.pct === "1";
@@ -7816,6 +7940,7 @@ document.addEventListener("click", e=>{
 
   const addbrk = e.target.closest("[data-addbrk]");
   if(addbrk){
+    if(notOpen(YEAR)) openAhead(true);
     delete S.tax.params.carried;
     const list = S.tax.params[addbrk.dataset.addbrk].ord;
     const last = list[list.length-1];
@@ -7824,6 +7949,7 @@ document.addEventListener("click", e=>{
   }
   const delbrk = e.target.closest("[data-delbrk]");
   if(delbrk){
+    if(notOpen(YEAR)) openAhead(true);
     delete S.tax.params.carried;
     S.tax.params[delbrk.dataset.delbrk].ord.splice(+delbrk.dataset.i, 1);
     touch(); save(); render(); return;

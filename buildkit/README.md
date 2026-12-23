@@ -26,9 +26,13 @@ var), defaulting to `finance-planner.html` in the current directory.
                    dated to the latest payday on that person's pay calendar,
                    with year-to-date figures to match, and the app rolls
                    them forward from there. It also aborts if the app's own
-                   paystub check would flag one.
+                   paystub check would flag one. The property-tax bills,
+                   donations, estimated payments and net worth log are of
+                   that day too, and so is the day each figure was last
+                   checked.
 - `verify.js`    — paychecks, paystub withholding, 401k, spending and net worth totals
-- `ratecheck.js` — tax engine
+- `ratecheck.js` — tax engine, and the deductions worked out from the bills,
+                   the donations and the paystubs
 - `cardcheck.js` — card credits and offers
 - `raisecheck.js`— salary rates through the year: raises dated by their first paycheck
 - `phaseout.js`  — SALT and California itemized phase-outs

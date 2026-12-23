@@ -1,14 +1,35 @@
-const X=require('./_app')(["S","taxModel","taxview","TPF","TPC","TP","saltCapAt","saltFloorAt"]);
+const X=require('./_app')(["S","model","taxModel","taxview","TPF","TPC","TP","saltCapAt","saltFloorAt"]);
 let f=0;const chk=(l,g,w,tol=0.02)=>{const ok=Math.abs(g-w)<=tol;if(!ok)f++;
   console.log((ok?'  PASS ':'  FAIL '),l.padEnd(38),g.toFixed(2).padStart(12),'expect',w.toFixed(2));};
 
 const base=X.taxModel();
 console.log('--- baseline is internally consistent ---');
-const wagesExp=(X.S.tax.grossK||0)||0; // gross now derives from the income plan
-chk('AGI = wages + investment income', base.agi, base.wages + X.S.tax.interest + X.S.tax.ordDiv + base.netCap);
+const T=X.S.tax, Y=T.params.year, sum=(l,f)=>l.reduce((t,x)=>t+f(x),0), yearOf=d=>+(d||'').slice(0,4);
+// Gains and losses net against each other, with at most $3,000 of loss taken a
+// year. A row marked ordinary is income like wages, outside that netting.
+const gains=sum(T.accounts.filter(a=>a.kind!=='ordinary'),a=>a.a), ordinary=sum(T.accounts.filter(a=>a.kind==='ordinary'),a=>a.a);
+chk('AGI = wages + investment income', base.agi, base.wages + T.interest + T.ordDiv + ordinary + Math.max(gains,-3000));
 chk('federal = ord + pref + niit + addmed', base.fedTax, base.fedOrd+base.fedPref+base.niit+base.addMed);
 chk('CA taxable = AGI - usgov - deduction', base.caTaxable, base.agi - X.S.tax.usGovDiv - base.caDeduction);
 chk('total = federal + California', base.totalTax, base.fedTax + base.caTax);
+console.log();
+
+console.log('--- deductions come from the bills, the list of gifts and the paystubs ---');
+// A year's property tax is the installments paid in it and those still due in
+// it. Until its own fall bill comes, last fall's installment stands in.
+const inst=(X.S.propTaxBills||[]).flatMap(b=>b.installments.map(i=>({...i,fall:b.kind!=='supplemental'&&+i.due.slice(5,7)>=7})));
+const billed=inst.filter(i=>i.paid?yearOf(i.paid)===Y:yearOf(i.due)===Y);
+const lastFall=inst.some(i=>i.fall&&yearOf(i.due)===Y)?[]:inst.filter(i=>i.fall&&yearOf(i.due)===Y-1);
+chk('property tax', base.propTax, inst.length?sum([...billed,...lastFall],i=>i.amount):T.propTax);
+chk('donations', base.charitable, T.gifts.length?sum(T.gifts,g=>g.amount):T.charitable);
+chk('donations above the federal floor', base.charDeductible, Math.max(0,base.charitable-T.params.fed.charFloor*base.agi));
+// State tax counts in the year it is paid: what payroll sends, SDI unless it
+// goes to an employer's own plan, and the estimates sent in the year. The
+// fourth is due the next January.
+const P=X.model().P, sent=sum([0,1,2,3],i=>(yearOf(T.caPmtDates[i])||(i<3?Y:Y+1))===Y?T.caPmts[i]:0);
+const state=sum(P,(p)=>p.wh.ca.year)+sum(P.filter((p,i)=>X.S.people[i].sdiPlan!=='voluntary'),p=>p.wh.sdi.year)+sent;
+chk('state tax paid in the year', base.stateTaxPaid, state);
+chk('SALT = state + property + license', base.saltSubtotal, state+base.propTax+T.vlf);
 console.log();
 
 console.log('--- editing parameters actually moves the answer ---');

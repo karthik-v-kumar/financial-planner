@@ -32,7 +32,9 @@ its limits can go in as they are published; January 1 opens it with them.
 Years before the plan began hold just the headline figures of the return as
 filed, with state tax as the total across every state filed in. Each screen
 shows the figures; how one is worked out sits behind an info button beside
-it.
+it. A figure typed in from somewhere else carries where it came from and the
+day it was last checked, and turns amber once that is more than a month ago.
+Every × offers its row back for a few seconds, so a slip is a click to undo.
 
 **Dashboard** — net income, savings rate, fixed-cost share and a ribbon
 showing where every dollar goes against 50/60/10/30 guardrails, plus charts
@@ -45,7 +47,9 @@ rail down the right ranks everything competing for attention and gives the
 single most urgent item — a 401k short of the IRS limit or already over it,
 a paystub that disagrees with itself, fixed costs through their ceiling, card
 credits about to expire — the one red block on the page. The rest follow as a
-list, each with the amount that would bring it back inside its band.
+list, each with the amount that would bring it back inside its band, along
+with balances nobody has checked in a month and figures two tabs disagree
+about. An alert can be dismissed; it speaks up again if its figures change.
 
 **Income plan** — laid out for coming back to it once a month: where the
 year stands, the one decision (the 401k rate), the one chore (a new paystub),
@@ -83,38 +87,53 @@ next. Each section is measured against its guardrail band. Fixed costs fold
 into their categories, each showing its monthly total until it is opened,
 and a yearly cost is carried as its monthly share.
 
-**Tax planning** — in three parts, pinned at the top of the tab.
-*This year* is a real return, not a flat effective rate, laid out the
-way a return reads: income, deductions, tax, what has been paid, then what a
-sale would cost, with each chapter heading carrying its figure so the
-headings alone tell the story. What moves through the year is typed here:
-gains, dividends, charitable giving, estimated payments. *Setup* holds what
-is set once — the fixed deductions, last year's tax for the safe harbor, and
-the rates. *History* lays every year side by side: total income, deductions
-and total tax (federal, with state stacked on top) as bars, the effective
-tax rate and deductions as a share of income as lines, and a table with the
-filed returns as filed and this year as projected. Tap a year to open it.
-Progressive
+**Tax planning** — the answer first: what each return gives back or owes,
+its effective rate, and how much of the SALT cap the year has used, pinned
+while the rest is worked on. Under it a slider prices a sale before you make
+it, a gain or a loss, short-term or long, working both returns again as it
+moves. Then what is typed through the year:
+
+- *Income* — realized gains by account, dividends and interest. A row can be
+  marked as ordinary income, taxed like wages and kept out of the netting of
+  gains against losses.
+- *Estimated taxes paid* — the four due dates, moved off weekends and
+  holidays, with safe harbor beside them. An amount is suggested only for a
+  return projected to owe.
+- *Deductions* — a card each for property tax, state tax, charitable giving,
+  mortgage interest and the vehicle license fee: what the year should come
+  to, what is paid, what is due next, and the tax it saves, found by working
+  both returns again without it. Property tax is kept as its bills, ticked
+  off an installment at a time, and donations as a list, folded by the day
+  once it is long.
+
+Every step of the calculation is folded at the foot of the tab: progressive
 federal brackets, the preferential rate stacked on top of ordinary income,
-NIIT, Additional Medicare, California computed separately with its own
-deduction rules, the SALT cap with its phase-out (CA SDI withheld from pay
-counts toward it, as the federal return allows), and California's
-high-income reduction of itemized deductions. Includes a marginal rate that
-re-runs the entire return with $1,000 more income, so it captures the SALT
-phase-out rather than just quoting a bracket, alongside how far the current
-bracket runs. A tax-loss harvesting estimator prices any trade before you
-make it, and a plain-language walkthrough at the foot of the tab explains the
-whole flow for anyone who does not work in this stuff.
+NIIT, Additional Medicare, the floor under charitable deductions, California
+computed separately with its own deduction rules, the SALT cap with its
+phase-out, and California's high-income reduction of itemized deductions.
+State and local tax counts in the year it is paid: what payroll withholds,
+estimates by the day they were sent, installments by the day they were paid,
+and CA SDI unless it goes to an employer's own voluntary plan. A marginal
+rate re-runs the entire return with $1,000 more income, so it captures the
+SALT phase-out rather than just quoting a bracket, alongside how far the
+current bracket runs, and a plain-language walkthrough explains the whole
+flow for anyone who does not work in this stuff.
+
+*History* lays every year side by side: total income, deductions and total
+tax (federal, with state stacked on top) as bars, the effective tax rate and
+deductions as a share of income as lines, and a table with the filed returns
+as filed and this year as projected. Tap a year to open it. *Setup*, behind
+the gear, holds only the rates, brackets and thresholds.
 
 **Card benefits** — recurring credits tracked per card across months,
 quarters and halves, with full-year credits taking a dollar amount so partial
 use is recorded. Marks what closed unused, and surfaces what expires soonest
 on the dashboard.
 
-**Net worth** — balances to update first, then debt beside the balance
-sheet it is subtracted in, with the total logged from there and charted
-over time; drag or tap along the line for the value on any
-date and the change since the reading before.
+**Net worth** — balances to update first, each with the day it was last
+checked, then debt beside the balance sheet it is subtracted in, with the
+total logged from there and charted over time; drag or tap along the line for
+the value on any date and the change since the reading before.
 
 ---
 
@@ -123,19 +142,19 @@ date and the change since the reading before.
 **One JSON blob, not a schema.** The whole plan is a single object. Adding a
 tab never requires a migration, and the sync layer never changes.
 
-**Every figure is derived.** No number is typed into two places. Property
-tax entered on the spending plan is the property tax used in the SALT
-calculation. Change a salary and the tax tab, dashboard and spending plan
-all move.
+**Every figure is derived.** Change a salary and the tax tab, dashboard and
+spending plan all move. Where two tabs do hold the same thing for different
+reasons — the spending plan budgets a year of property tax, the tax tab
+counts each installment by the day it was paid — the dashboard says so when
+they disagree.
 
 **Statutory parameters are data, not code.** Brackets, standard deductions,
 SALT thresholds, NIIT and surtax rates all live in editable fields under
-the tax tab's Setup, with the eight that are inflation-indexed flagged so
-it is obvious what to update each January. When a new year's figures are
-published you type them in — no new build required. The IRS 401k limit is
-kept per year and typed on the income plan; a new year starts from the
-published figure where the file knows it, and from the year before's where
-it doesn't.
+the tax tab's Setup, with the ones that change every January marked so it is
+obvious what to update. When a new year's figures are published you type them
+in — no new build required. The IRS 401k limit is kept per year and typed on
+the income plan; a new year starts from the published figure where the file
+knows it, and from the year before's where it doesn't.
 
 **Structure encodes the arithmetic.** Running totals render as flow lines,
 rate detail as fixed-width tables, so a tax calculation reads the way a

@@ -14,7 +14,7 @@ const stop=msg=>{console.error('ABORTED — '+msg+' Nothing was written.');proce
 /* The app is loaded under Node by the tests' own harness (see _app.js), with
    the database off. It hands back the plan's defaults, and the functions the
    paystubs below are dated, priced and checked with. */
-const X=require('./_app')(['DEFAULTS','today','rulePaydays','rateRuns','runAt','person','withYear']);
+const X=require('./_app')(['DEFAULTS','today','rulePaydays','rateRuns','runAt','person','withYear','propTaxOf','giftsTotal']);
 const LIVE=X.DEFAULTS;
 const D=JSON.parse(JSON.stringify(LIVE));
 
@@ -23,7 +23,7 @@ const D=JSON.parse(JSON.stringify(LIVE));
    added to the live plan since is neither until someone decides which, so the
    build stops rather than carry it through with the household's own value. */
 const KEEP=['dataVersion','cardsRev','irsLimit','miscPct','caps'];
-const SET=['updated','iraTotal','people','fixed','invest','savings','notes','tax','cards','cardUse','cardOffers','nw','years'];
+const SET=['updated','dismissedAlerts','iraTotal','people','prov','fixed','invest','savings','notes','tax','propTaxBills','cards','cardUse','cardOffers','nw','years'];
 const unknown=Object.keys(LIVE).filter(k=>!KEEP.includes(k)&&!SET.includes(k));
 if(unknown.length) stop('the live plan has fields this build does not know: '+unknown.join(', ')+'. Give each a fictional value below, or add it to KEEP if it holds nothing real.');
 
@@ -50,7 +50,13 @@ const RULES={
 const TODAY=X.today(), YEAR=LIVE.tax.params.year;
 const asOf=TODAY<`${YEAR}-12-31`?TODAY:`${YEAR}-12-31`;
 const cents=x=>Math.round(x*100)/100;
-const nextDay=iso=>new Date(Date.parse(iso+'T00:00:00Z')+864e5).toISOString().slice(0,10);
+const addDays=(iso,n)=>new Date(Date.parse(iso+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
+const nextDay=iso=>addDays(iso,1);
+// Everything else with a date on it is of that day too. A payment or a gift
+// dated later hasn't been made yet, and a figure carries the day it was last
+// checked: checked(5) is five days before, off a statement unless it says.
+const made=iso=>iso<=asOf?iso:"";
+const checked=(on,source="statement")=>({source,verified_at:typeof on==='number'?addDays(asOf,-on):on<=asOf?on:asOf});
 // Withholding is the stub's four lines: federal and California as a share of
 // taxable pay, FICA at 7.65% of gross (6.2% Social Security and 1.45%
 // Medicare; neither person reaches the wage base) and CA SDI at 1.3%, which
@@ -67,7 +73,7 @@ function stubbed(p, share){
   const own=check(Math.max(1, past.length));
   const per={fedPer:own.fed, caPer:own.ca, ficaPer:own.fica, sdiPer:own.sdi};
   if(!past.length) return {...p, ...per, grossPer:0, ytdGross:0, ytdFed:0, ytdCA:0, ytdFica:0, ytdSdi:0, ytd401k:0,
-    checksLeft:p.paychecks, bonusLeft:p.bonus, stubUpdated:"", stubPayDate:""};
+    bonusLeft:p.bonus, stubUpdated:"", stubPayDate:""};
   const ytd={gross:0, pre:0, fed:0, ca:0, fica:0, sdi:0};
   for(let k=1;k<=past.length;k++){ const c=check(k); for(const f in ytd) ytd[f]+=c[f]; }
   const bonus=p.bonus-p.bonusLeft, payDate=past[past.length-1];
@@ -75,21 +81,23 @@ function stubbed(p, share){
     ytdGross:cents(ytd.gross+bonus), ytd401k:cents(ytd.pre+bonus*p.pre401k),
     ytdFed:cents(ytd.fed+bonus*p.bonusFedRate), ytdCA:cents(ytd.ca+bonus*p.bonusCARate),
     ytdFica:cents(ytd.fica+bonus*FICA), ytdSdi:cents(ytd.sdi+bonus*SDI),
-    checksLeft:days.length-past.length, stubPayDate:payDate,
+    stubPayDate:payDate,
     stubUpdated:nextDay(payDate)<TODAY?nextDay(payDate):TODAY};
 }
 // Alex: one rate all year, and 17% to the 401k, which reaches the IRS limit
 // before the year is out, so payroll stops there; the bonus is still to come.
 // Jordan: a raise from the first payday in April, and 16% to the 401k, a few
 // hundred dollars short of the limit for the recommender to work on; the
-// bonus is already paid, so it sits inside the year-to-date columns.
+// bonus is already paid, so it sits inside the year-to-date columns. Jordan's
+// CA SDI line goes to the employer's own voluntary plan, which the federal
+// return doesn't count as a state tax.
 const april=X.rulePaydays(RULES.jordan, YEAR).find(d=>d>=`${YEAR}-04-01`);
 D.people=[
   stubbed({key:"alex",name:"Alex",rates:[{annual:142000,from:""}],bonus:10000,paychecks:24,variablePay:false,
     pre401k:0.17,post401k:0,otherPre:5.20,otherPost:8.00,
     bonusFedRate:0.22,bonusCARate:0.1023,bonusLeft:10000}, {fed:0.17, ca:0.06}),
   stubbed({key:"jordan",name:"Jordan",rates:[{annual:128000,from:""},{annual:136000,from:april}],bonus:15000,paychecks:26,variablePay:false,
-    pre401k:0.16,post401k:0,otherPre:14.00,otherPost:11.50,
+    sdiPlan:"voluntary",pre401k:0.16,post401k:0,otherPre:14.00,otherPost:11.50,
     bonusFedRate:0.22,bonusCARate:0.1023,bonusLeft:0}, {fed:0.168, ca:0.063})
 ];
 const lacking=Object.keys(LIVE.people[0]).filter(k=>D.people.some(p=>!(k in p)));
@@ -114,6 +122,18 @@ D.notes={salary:"Annualized from gross per paycheck on the latest paystub",bonus
 const noteNew=Object.keys(LIVE.notes).filter(k=>!(k in D.notes));
 if(noteNew.length) stop('the live plan has notes this build does not replace: '+noteNew.join(', ')+'.');
 
+/* ---- property-tax bills ---- */
+// A bill runs July to June in two installments, so a year pays the second half
+// of one and the first half of the next. The fall bill arrives in October. The
+// year's property tax, and the spending plan's line for it, are read off the
+// bills: the app says so when two tabs disagree about the same figure.
+const two=y=>String(y%100).padStart(2,'0');
+const bill=(y,half,paid1,paid2)=>({label:`${y}-${two(y+1)} regular`,kind:"regular",installments:[
+  {due:`${y}-12-10`,  amount:half,paid:made(`${y}-12-${paid1}`)},
+  {due:`${y+1}-04-10`,amount:half,paid:made(`${y+1}-04-${paid2}`)}],...checked(`${y}-10-14`)});
+D.propTaxBills=[bill(YEAR-1,3529.41,"04","03"),bill(YEAR,3600,"03","02")].filter(b=>asOf>=b.installments[0].due.slice(0,4)+'-10-14');
+const yearlyBill=Math.round(D.propTaxBills.at(-1).installments.reduce((t,i)=>t+i.amount,0));
+
 /* ---- spending: the same groups, a generic household ---- */
 // Replaced whole, not renamed line by line: the real list is one household's
 // actual subscriptions. A demo anyone can pick up carries none of that. Lines
@@ -121,7 +141,7 @@ if(noteNew.length) stop('the live plan has notes this build does not replace: '+
 D.fixed=[
   {g:"Housing",       n:"Mortgage + interest",  a:2850, c:"m"},
   {g:"Housing",       n:"HOA",                  a:320,  c:"m"},
-  {g:"Housing",       n:"Property tax",         a:7200, c:"y"},
+  {g:"Housing",       n:"Property tax",         a:yearlyBill, c:"y"},
   {g:"Utilities",     n:"Electricity + gas",    a:240,  c:"m"},
   {g:"Utilities",     n:"Water + sewer",        a:65,   c:"m"},
   {g:"Utilities",     n:"Trash",                a:28,   c:"m"},
@@ -147,38 +167,76 @@ D.iraTotal=15000;
 // Wages, 401k and withholding are the income plan's; the tax tab reads them
 // from the paystubs above rather than holding its own copy. Only the
 // statutory parameters are kept from the live file.
+//
+// Donations: two trips with things to give away and four gifts of money, so
+// there are enough of them for the list to fold by the day.
+const gift=(date,item,amount,basis)=>({date:`${YEAR}-${date}`,item,amount,basis:basis||"receipt",...(basis?{}:{cash:true})});
+const gifts=[
+  gift("02-21","Camping tent, four-person",54,"guide"),
+  gift("02-21","Dining chairs, set of four",60,"guide"),
+  gift("02-21","Stand mixer",45,"estimate"),
+  gift("04-18","Food bank",600),
+  gift("08-15","Bicycle",85,"guide"),
+  gift("08-15","Garden tools",45,"guide"),
+  gift("08-15","Board games, six",24,"estimate"),
+  gift("10-09","Public radio",240),
+  gift("12-01","Animal shelter",500),
+  gift("12-01","Food bank",600)
+].filter(g=>made(g.date));
+// Two estimated payments to California, sent on time; none to the IRS. The
+// mortgage's interest goes out with the payment on the 1st of each month, and
+// the license fee with the car's registration in September.
+const caSent=[[900,`${YEAR}-04-13`],[1200,`${YEAR}-06-12`]].filter(([,on])=>made(on));
+const four=(l,none)=>[0,1,2,3].map(i=>i in l?l[i]:none);
+const registered=`${YEAR}-09-18`;
 D.tax={
-  interest:640,ordDiv:6800,qualDiv:4100,usGovDiv:0,
-  accounts:[{n:"Brokerage A",a:18400},{n:"Brokerage B",a:-2600},{n:"Crypto",a:-4100}],
-  ltPortion:6000,mortInterest:21000,propTax:7200,vlf:420,charitable:2400,
-  fedPmts:[0,0,0,0],caPmts:[0,0,0,0],
+  interest:640,ordDiv:6800,qualDiv:4100,usGovDiv:900,
+  accounts:[{n:"Brokerage A",a:18400,...checked(4)},{n:"Brokerage B",a:-2600,...checked(44)},{n:"Crypto",a:-4100,...checked(4)},
+            {n:"Staking rewards",a:310,kind:"ordinary",...checked(4)}],
+  ltPortion:6000,propTax:X.propTaxOf(YEAR,D.propTaxBills),
+  mortInterest:21000,mortInterestPaid:cents(21000*+asOf.slice(5,7)/12),
+  vlf:420,vlfPaid:made(registered)?420:null,vlfDue:registered,
+  charitable:X.giftsTotal({gifts})||0,gifts,
+  fedPmts:[0,0,0,0],caPmts:four(caSent.map(([a])=>a),0),
+  fedPmtDates:["","","",""],caPmtDates:four(caSent.map(([,on])=>on),""),
   priorFed:48200,priorCA:19300,
   scenAmount:-10000,scenTerm:"ST",
   params:D.tax.params};
 const taxNew=Object.keys(LIVE.tax).filter(k=>!(k in D.tax));
 if(taxNew.length) stop('the live tax plan has fields this build does not replace: '+taxNew.join(', ')+'.');
+// Where each figure typed on the tax tab came from, and when it was last
+// checked. One gains account above and one balance below are more than a month
+// old, so the demo shows what the app does about a figure gone stale.
+D.prov={};
+for(const f of ['interest','ordDiv','qualDiv','usGovDiv','ltPortion']) D.prov['tax.'+f]=checked(4);
+for(const f of ['mortInterest','mortInterestPaid']) D.prov['tax.'+f]=checked(21);
+D.prov['tax.vlf']=checked(`${YEAR}-08-20`);
+if(D.tax.vlfPaid!==null) D.prov['tax.vlfPaid']=checked(registered);
+for(const f of ['priorFed','priorCA']) D.prov['tax.'+f]=checked(`${YEAR}-04-08`);
+if(gifts.length) D.prov['tax.charitable']=checked(gifts.at(-1).date,'manual');
+caSent.forEach(([,on],i)=>{D.prov['caPmts.'+i]=checked(on);});
+D.dismissedAlerts={};
 
 /* ---- net worth ---- */
 D.nw={};
-D.nw.assets=[{n:"Home",note:"",a:640000},{n:"Land & other real estate",note:"",a:0},
- {n:"Cryptocurrency",note:"",a:8000},{n:"Jewelry & collectibles",note:"",a:12000},{n:"Cars",note:"",a:34000}];
-D.nw.cash=[{n:"Cash",note:"",a:500},{n:"Checking",note:"",a:8200},{n:"Savings",note:"High-yield",a:26000},
- {n:"Roth IRA — Alex",note:"",a:41000},{n:"401k — Alex",note:"",a:88000},
- {n:"Roth IRA — Jordan",note:"",a:33000},{n:"401k — Jordan",note:"",a:71000},
- {n:"Brokerage",note:"Joint",a:186000}];
-D.nw.debt=[{n:"Mortgage",note:"",a:498000},{n:"Auto loan",note:"",a:16500},
- {n:"Credit cards",note:"Statement balances",a:3200},
+D.nw.assets=[{n:"Home",note:"",a:640000,...checked(97,'estimate')},{n:"Land & other real estate",note:"",a:0},
+ {n:"Cryptocurrency",note:"",a:8000,...checked(4)},{n:"Jewelry & collectibles",note:"",a:12000,...checked(160,'manual')},
+ {n:"Cars",note:"",a:34000,...checked(97,'estimate')}];
+D.nw.cash=[{n:"Cash",note:"",a:500,...checked(9,'manual')},{n:"Checking",note:"",a:8200,...checked(4)},{n:"Savings",note:"High-yield",a:26000,...checked(4)},
+ {n:"Roth IRA — Alex",note:"",a:41000,...checked(9)},{n:"401k — Alex",note:"",a:88000,...checked(9)},
+ {n:"Roth IRA — Jordan",note:"",a:33000,...checked(9)},{n:"401k — Jordan",note:"",a:71000,...checked(41)},
+ {n:"Brokerage",note:"Joint",a:186000,...checked(4)}];
+D.nw.debt=[{n:"Mortgage",note:"",a:498000,...checked(21)},{n:"Auto loan",note:"",a:16500,...checked(9)},
+ {n:"Credit cards",note:"Statement balances",a:3200,...checked(4)},
  {n:"Federal estimated tax",note:"",a:0},{n:"State estimated tax",note:"",a:0}];
 const total=D.nw.assets.concat(D.nw.cash).reduce((t,x)=>t+x.a,0)-D.nw.debt.reduce((t,x)=>t+x.a,0);
-// plausible upward-drifting history ending at the computed total
-const hist=[];let v=total*0.62;const start=new Date("2024-01-15");
-for(let i=0;i<34;i++){
-  const d=new Date(start); d.setDate(d.getDate()+i*28);
-  v*= 1 + (0.011 + (Math.sin(i*1.7)*0.016));
-  hist.push([d.toISOString().slice(0,10), Math.round(v/100)*100]);
-}
-hist[hist.length-1]=[new Date().toISOString().slice(0,10), total];
-D.nw.history=hist;
+// A plausible upward drift, logged every four weeks from January 2024 to the
+// day the demo is built, and scaled to arrive at the computed total
+const START="2024-01-15", steps=Math.floor((Date.parse(TODAY)-Date.parse(START))/(28*864e5));
+const drift=[1];
+for(let i=1;i<=steps;i++) drift.push(drift[i-1]*(1+0.011+Math.sin(i*1.7)*0.016));
+D.nw.history=drift.map((v,i)=>[addDays(START,i*28), Math.round(total*v/drift[steps]/100)*100]);
+D.nw.history[steps]=[TODAY, total];
 const nwNew=Object.keys(LIVE.nw).filter(k=>!(k in D.nw));
 if(nwNew.length) stop('the live net worth has fields this build does not replace: '+nwNew.join(', ')+'.');
 
@@ -213,7 +271,7 @@ D.cards=[
 ];
 D.cardOffers={travel:[],dining:[]};
 D.cardUse={};
-D.updated=new Date().toISOString().slice(0,10);
+D.updated=TODAY;
 // dataVersion stays the live file's. A plan older than the current version
 // has its paystubs restated from these defaults on every load, with a notice
 // saying so — which a demo stamped with a low version would show every time.
@@ -257,9 +315,10 @@ must(/\/\* ---- The two employers' real pay schedules[\s\S]*?\nconst PAY_RULES =
    can also count the paydays that have landed since a stub was taken, which
    is what lets a stub roll forward (see person()). A rule is either
    {kind:"monthly", days:[5, 20]}, paid on those days of every month — a
-   payday on a Saturday pays the Friday, on a Sunday the Monday, and on a
-   holiday the day before — or {kind:"biweekly", anchor:"YYYY-MM-DD"}, every
-   second week from a known payday. Keep a monthly day to the 28th or before:
+   payday on a Saturday pays the Friday, on a Sunday the Monday — or
+   {kind:"biweekly", anchor:"YYYY-MM-DD"}, every second week from a known
+   payday. Either way a payday on a holiday pays the day before, which for
+   January 1 is in the year before. Keep a monthly day to the 28th or before:
    a later one doesn't come round every month. A person's own payRule field,
    if one is ever set on their record, wins over this table. The demo's two
    people are paid one way each. */
@@ -285,6 +344,8 @@ must(/const itemIcon = it => [\s\S]*?: groupIcon\(it\.g \|\| ""\);\n/,
   : /grocer|food/i.test(it.n) ? "cart"
   : groupIcon(it.g || "");
 `,'the line icon patterns');
+// The comment on dismissed alerts quotes one with a figure in it. This one is made up.
+must(/(so dismissing ")\$[\d,.]+( past the max")/,'$1$$150$2','the example of a dismissed alert');
 // The Agent API panel's suggested key name is the household's own assistant
 must(/(id="apiName" value=")[^"]*(")/,'$1Assistant$2','the Agent API key name');
 must(/(getElementById\("apiName"\)\.value\.trim\(\) \|\| ")[^"]*(")/,'$1Assistant$2','the Agent API key name fallback');

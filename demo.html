@@ -4752,6 +4752,9 @@ function person(p){
   const recPct        = grossLeft > 0 ? needChecks / grossLeft
                       : p.bonusLeft > 0 ? Math.max(0, stillToGo) / p.bonusLeft : 0;
   const recPctNoBonus = grossLeft > 0 ? Math.max(0, stillToGo) / grossLeft : 0;
+  // Once the year's last paycheck and bonus are paid, no rate can add to it:
+  // whatever it is short by is final, so nothing below suggests a rate.
+  const noPayLeft     = grossLeft <= 0 && p.bonusLeft <= 0;
 
   // ---- withholding, projected to year end ------------------------------
   // Built forward from the paystub's year-to-date column, not from per-check
@@ -4883,7 +4886,7 @@ function person(p){
     annualGross, grossModelled, grossDrift, annualNet,
     annualOtherPre, annualOtherPost, annualPostAmt,
     annualTax: wh.total.year,
-    grossLeft, fromRemaining, fromBonus, elections, total401k, stoppedAt, excess, room, under, atLimit, noBonusShort, dataGap,
+    grossLeft, fromRemaining, fromBonus, elections, total401k, stoppedAt, excess, room, under, atLimit, noBonusShort, noPayLeft, dataGap,
     // Payroll stops at the IRS limit, so elections that would run past it
     // simply end there — that is the limit reached, not a problem. Under the
     // limit is the outcome to avoid; money already in past it is the one case
@@ -5556,6 +5559,7 @@ function dash(){
     if(p.dataGap) alerts.push(["warn", `${p.name}: 401k year-to-date is $0 with ${p.checksLeft} of ${p.paychecks} paychecks left. Enter the paystub figure.`, "k401k:"+p.name]);
     else if(dx) alerts.push(["warn", `${p.name}'s 401k projects ${usd(p.total401k)}, but it waits on the ${STUB_TAG.toLowerCase()} above — settle that before changing the rate.`, "k401k:"+p.name]);
     else if(p.excess > 0) alerts.push(["bad", `${p.name}'s 401k contributions so far are <strong>${usd(p.excess)}</strong> past the ${usd(S.irsLimit)} limit. Payroll should have stopped at it — ask the plan to return the excess before April 15, or it is taxed twice.`, "k401k:"+p.name]);
+    else if(p.under && p.noPayLeft) alerts.push(["warn", `${p.name}'s 401k ends ${YEAR} at ${usd(p.total401k)}, <strong>${usd(p.room)}</strong> under the max. No paychecks are left this year to add more.`, "k401k:"+p.name]);
     else if(p.under) alerts.push(["warn", `${p.name}'s 401k lands <strong>${usd(p.room)}</strong> under the max at ${pctT(p.pre401k)}. Set at least ${pct(p.recPct,2)} — ${usd2(p.recPerCheck)} a paycheck${p.bonusLeft > 0 ? `, with the bonus deferring ${usd(p.fromBonus)}` : ""}.`, "k401k:"+p.name]);
     else alerts.push(["ok", `${p.name}'s 401k reaches the ${usd(S.irsLimit)} max at ${pctT(p.pre401k)}.${p.stoppedAt >= 0.01 ? " Payroll stops there." : ""}`, "k401k:"+p.name]);
   });
@@ -5610,10 +5614,11 @@ function dash(){
   const badStub = badStubs[0];
   // Under the limit is the outcome the plan exists to avoid, so it is raised
   // here — and money already in past it, which payroll's stop can't undo. A
-  // projection that would run past it is not raised: payroll stops there.
+  // projection that would run past it is not raised: payroll stops there. Nor
+  // is a shortfall with no pay left to close it, which nothing can act on.
   const worst401k = m.P.find(p => p.dataGap && !skip.has("k401k:" + p.name))
                  || m.P.find(p => p.excess > 0 && !skip.has("k401k:" + p.name))
-                 || m.P.find(p => p.under && !skip.has("k401k:" + p.name));
+                 || m.P.find(p => p.under && !p.noPayLeft && !skip.has("k401k:" + p.name));
   let hero;
   if(m.free < 0 && !skip.has("free")){
     hero = {k:"free", t:"Over budget", l:`Allocations run ${usd(-m.free)} past what comes in`,
@@ -5795,7 +5800,7 @@ function dash(){
               p.dataGap ? ` · <strong>enter the 401k year to date</strong>`
               : p.stub.issue ? ` · <strong>${STUB_TAG.toLowerCase()}</strong>`
               : p.excess > 0 ? ` · <strong>${usd(p.excess)} over the max</strong>`
-              : p.under ? ` · <strong>${usd(p.room)} short. Set ${pct(p.recPct,2)}</strong>`
+              : p.under ? ` · <strong>${usd(p.room)} short${p.noPayLeft ? "" : `. Set ${pct(p.recPct,2)}`}</strong>`
               : ""}<span class="tipsrc">${p.stub.payDate ? `Stub paid ${fmtDay(p.stub.payDate)}` : p.stubUpdated ? `Stub entered ${fmtDay(p.stubUpdated)}` : "No stub entered"} · ${p.checksLeft} ${p.checksLeft === 1 ? "paycheck" : "paychecks"} left at ${usd2(p.perCheckGross)} gross, ${usd2(p.perCheck401k)} each to the 401k.${p.stoppedAt >= 0.01 && !p.excess && !p.under ? ` Payroll stops at the max; today's rate would otherwise put in ${usd(p.elections)}.` : ""}</span></div>
           </div>`;
         }).join("")}
@@ -6137,9 +6142,10 @@ function income(){
   const rateNote = p => p.dataGap ? "Enter it on the paystub card first"
     : stubBad(p) ? `${pctT(p.pre401k)} set now. Fix the ${STUB_TAG.toLowerCase()} before changing it`
     : p.excess > 0 ? `Over the limit. Payroll should take no more`
+    : p.under && p.noPayLeft ? `No paychecks left this year`
     : p.under ? `${pctT(p.pre401k)} now falls short. Raise it to at least this`
     : `No change needed`;
-  const rateShown = p => p.dataGap || p.excess > 0 ? "—"
+  const rateShown = p => p.dataGap || p.excess > 0 || (p.under && p.noPayLeft) ? "—"
     : p.under || stubBad(p) ? `<strong>${pct(p.recPct,2)}</strong>` : `<strong>${pctT(p.pre401k)}</strong>`;
   const glanceRow = p => `<tr>
       <td class="lab">${esc(p.name)}<span class="note">${stubLine(p)}</span></td>
@@ -6239,11 +6245,13 @@ function income(){
           ${row("Needed from paychecks", P.map(p=>usd2(p.needChecks)),"sub")}
           ${row("Paychecks left", P.map(p=>`${p.checksLeft} at ${usd2(p.perCheckGross)}`),"",`Counted from the pay date on each paystub card${rolledAny ? ", less the paydays since" : ""}`)}
           ${row("Pre-tax rate to set", P.map(p=> p.excess > 0 ? "—"
+              : p.under && p.noPayLeft ? `—<span class="note">No paychecks left this year</span>`
               : p.under ? `<strong>${pct(p.recPct,2)}</strong>`
               : `<strong>${pctT(p.pre401k)}</strong><span class="note">No change</span>`),"total",
             "Needed from paychecks ÷ their gross pay, rounded up. If today's rate already reaches the limit, it stays: payroll stops there.")}
-          ${row("Per paycheck at that rate", P.map(p=>usd2(p.under ? p.recPerCheck : p.excess > 0 ? 0 : p.perCheck401k)),"sub","Enough to reach the limit. Payroll stops there.")}
+          ${row("Per paycheck at that rate", P.map(p=>p.under && p.noPayLeft ? "—" : usd2(p.under ? p.recPerCheck : p.excess > 0 ? 0 : p.perCheck401k)),"sub","Enough to reach the limit. Payroll stops there.")}
           ${P.some(p=>p.bonusLeft > 0) ? row("If the bonus isn't deferred", P.map(p=>p.bonusLeft <= 0 ? "—"
+              : p.noBonusShort && p.grossLeft <= 0 ? "No paychecks left"
               : p.noBonusShort ? `${usd2(p.recPerCheckNoBonus)} · ${pct(p.recPctNoBonus,2)}` : "Still reaches it"),"",
             "What each paycheck needs if your plan takes no 401k from a bonus.") : ""}
         </tbody>

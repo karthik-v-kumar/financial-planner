@@ -34,6 +34,8 @@ S.people.forEach((p,i)=>{
   let grossLeft=0; for(let k=paid+1;k<=total;k++) grossLeft+=grossOf(rateAt(k));
   // payroll stops taking contributions at the IRS limit
   chk('401k projected',P.total401k,Math.max(P.ytd401k,Math.min(P.ytd401k+p.pre401k*(grossLeft+p.bonusLeft),S.irsLimit)));
+  // a rate is only worth suggesting while there is pay left to take it from
+  chk('no pay left for a 401k rate',P.noPayLeft?1:0,grossLeft<=0&&P.bonusLeft<=0?1:0);
   chk('federal withheld for year',P.wh.fed.year,P.ytdFed+p.fedPer*left+p.bonusLeft*p.bonusFedRate);
   chk('CA withheld for year',P.wh.ca.year,P.ytdCA+p.caPer*left+p.bonusLeft*p.bonusCARate);
   chk('FICA withheld for year',P.wh.fica.year,P.ytdFica+p.ficaPer*left);
